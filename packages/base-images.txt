@@ -1,3 +1,3 @@
-ghcr.io/ublue-os/bazzite-nvidia-open:stable sha256:44942326e6c5b59f13e27e565c5c34a21349ae1ce8ada036afb0ec5b9989311f
-ghcr.io/ublue-os/bazzite-nvidia:stable sha256:4ca81a6a70fd02ec6216bc93c98ac09294695cc20f9bd265bf9ca3341614a2f2
-ghcr.io/ublue-os/bazzite:stable sha256:a6061d1f2e9399d39b4a523c1b8e85275e65f53c456ae87e778e5646ed51420d
+ghcr.io/ublue-os/bazzite-nvidia-open:stable sha256:42a5f8ab10f43f40998ee7ebaca9dc445e347a59439ec11b5f475bf1eb6e8d07
+ghcr.io/ublue-os/bazzite-nvidia:stable sha256:079ecff1e3abac5002f87c092bba2f68350a9a11725fcaf92aa8a70a49357d38
+ghcr.io/ublue-os/bazzite:stable sha256:c26449834016a830bd5531fdb96b100d709752b180012d941569bf778593a27f
