@@ -132,13 +132,20 @@ fi
 # at the end of the install uses it. Never stops the install: steelos if the
 # question can't be shown.
 %pre --log=/tmp/anacoda_custom_logs/secure-boot-question.log
-rm -f /run/steel-os-secure-boot-password
+rm -f /run/steel-os-secure-boot-password /run/steel-os-secure-boot-off
 if [[ -d /sys/firmware/efi ]] && LC_ALL=C mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
     # The live desktop's screen, so the window shows (run0 starts it clean).
     uid="\$(id -u liveuser)"
     pw="\$(run0 --user=liveuser --setenv=XDG_RUNTIME_DIR=/run/user/\$uid --setenv=WAYLAND_DISPLAY=wayland-0 \
         --setenv=DISPLAY=:0 --setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$uid/bus \
         /usr/bin/steel-os-secure-boot-question 2>/dev/null | tail -n 1)"
+    # "I don't want Secure Boot": no key; the installed window reminds them to
+    # turn it off in the firmware before the first start.
+    if [[ "\$pw" == "OFF" ]]; then
+        touch /run/steel-os-secure-boot-off
+        echo "Secure Boot not wanted: no key, reminder to turn it off"
+        exit 0
+    fi
     [[ "\$pw" =~ ^[A-Za-z0-9]{4,32}\$ ]] || pw="steelos"
     printf '%s\n' "\$pw" > /run/steel-os-secure-boot-password
     chmod 0644 /run/steel-os-secure-boot-password
@@ -229,6 +236,12 @@ if ! LC_ALL=C mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; th
 	exit 0
 fi
 
+# The person chose "I don't want Secure Boot" and will turn it off.
+if [[ -e /run/steel-os-secure-boot-off ]]; then
+	echo "Secure Boot not wanted. Skipping key enrollment."
+	exit 0
+fi
+
 mokutil --timeout -1 || :
 echo -e "\$ENROLLMENT_PASSWORD\n\$ENROLLMENT_PASSWORD" | mokutil --import "\$SECUREBOOT_KEY" || :
 %end
@@ -251,6 +264,8 @@ if grep -q "is already in the enrollment request" <<<"\$state"; then
     touch /run/steel-os-secure-boot-key
 elif grep -q "is already enrolled" <<<"\$state"; then
     touch /run/steel-os-secure-boot-key-enrolled
+elif [[ -e /run/steel-os-secure-boot-off ]]; then
+    : # the installed window reminds them to turn Secure Boot off
 elif [[ -d /sys/firmware/efi ]] && LC_ALL=C mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
     touch /run/steel-os-secure-boot-key-failed
 fi

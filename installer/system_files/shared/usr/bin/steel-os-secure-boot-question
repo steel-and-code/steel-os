@@ -8,7 +8,8 @@
 # never saw it explained skipped that screen and ended at "bad shim signature"
 # (T, 2026-12-08: "it should ask me that and strongly recommend steelos").
 #
-# Prints the password on stdout (steelos unless the person typed another).
+# Prints the password on stdout (steelos unless the person typed another), or
+# OFF when the person doesn't want Secure Boot (reminded to turn it off).
 # Run as the live session's user by the installer's %pre script.
 
 set -uo pipefail
@@ -42,7 +43,29 @@ Don't choose <b>Continue boot</b> there: Steel OS can't start until the key is t
         --title="Secure Boot password" --window-icon=steel-os --image=dialog-password \
         --text="$text" \
         --field="One-time password (recommended: steelos)" "$password" \
-        --button="Use this password:0")" || out="$RECOMMENDED|"
+        --button="I don't want Secure Boot:2" --button="Use this password:0")"
+    rc=$?
+    if [[ $rc -eq 2 ]]; then
+        # No Secure Boot: no key, no blue screen, but the PC must have it
+        # turned off before Steel OS's first start (T, 2026-12-08).
+        yad --info --on-top --center --borders=16 --width=560 --title="Turn Secure Boot off" \
+            --window-icon=steel-os --image=dialog-warning \
+            --text="<big><b>Remember: turn Secure Boot off before Steel OS starts</b></big>
+
+With Secure Boot on and no key, the PC stops at \"bad shim signature\".
+When the install has finished:
+  1. Click <b>Restart now</b> and take out the USB stick.
+  2. As the PC starts, press the key for its <b>firmware (BIOS) settings</b>,
+     usually <b>F2</b> or <b>Del</b> (the start-up screen often says which).
+  3. Find <b>Secure Boot</b> (often under <b>Security</b> or <b>Boot</b>) and set it to <b>Disabled</b>.
+  4. Save and exit (often <b>F10</b>). Steel OS then starts.
+
+Changed your mind? Click <b>Go back</b>." \
+            --button="Go back:1" --button="OK, I'll turn it off:0"
+        [[ $? -eq 0 ]] && { echo "OFF"; exit 0; }
+        continue
+    fi
+    [[ $rc -eq 0 ]] || out="$RECOMMENDED|"
     password="${out%%|*}"
     password="${password//[[:space:]]/}"
     [[ -z "$password" ]] && password="$RECOMMENDED"

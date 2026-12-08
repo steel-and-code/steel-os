@@ -44,6 +44,14 @@ if [[ -e /run/steel-os-secure-boot-key ]]; then
 3. Type the password <b>$password</b> and press Enter.
 4. Choose <b>Reboot</b>. Steel OS then starts normally.\n
 <b>Don't choose \"Continue boot\"</b>: Steel OS can't start with Secure Boot on until the key is trusted."
+elif [[ -e /run/steel-os-secure-boot-off ]]; then
+    # "I don't want Secure Boot" was chosen before the install.
+    text+="\n\n<span foreground='#F2641E'><b>Turn Secure Boot off before Steel OS starts</b></span>\n
+You chose not to use Secure Boot. With it still on, Steel OS won't start (\"bad shim signature\").
+1. Click <b>Restart now</b>. As the PC starts, press the key for its <b>firmware (BIOS) settings</b>,
+   usually <b>F2</b> or <b>Del</b> (the start-up screen often says which).
+2. Find <b>Secure Boot</b> (often under <b>Security</b> or <b>Boot</b>) and set it to <b>Disabled</b>.
+3. Save and exit (often <b>F10</b>). Steel OS then starts."
 elif [[ -e /run/steel-os-secure-boot-key-failed ]]; then
     text+="\n\n<span foreground='#F2641E'><b>Secure Boot: the PC couldn't be set up to trust Steel OS</b></span>\n
 With Secure Boot on, Steel OS won't start (\"bad shim signature\") until it is.
