@@ -1,0 +1,34 @@
+#!/usr/bin/bash
+# Steel OS installer USB: keeps a readable copy of the installer's logs.
+#
+# The installer (running as root) writes its logs and any crash report to /tmp,
+# readable by root only. Report a problem runs as the live session's user, and
+# reading them through sudo came back empty on Steel OS 1.3.10 (December 2026),
+# so a report carried no error. This root service copies them every few
+# seconds to /run/steel-os-install-logs, readable by everyone on the USB stick,
+# with the installer's lines from the system journal. steel-os-install-log
+# reads them from there. Installer USB only; nothing on an installed PC.
+
+set -uo pipefail
+
+OUT=/run/steel-os-install-logs
+mkdir -p "$OUT"
+chmod 0755 "$OUT"
+
+copy_once() {
+    local f
+    for f in /tmp/anaconda.log /tmp/packaging.log /tmp/program.log /tmp/storage.log \
+             /tmp/dbus.log /tmp/dnf.librepo.log /tmp/anaconda-tb-*; do
+        [[ -f "$f" ]] || continue
+        install -m 0644 "$f" "$OUT/$(basename "$f").tmp" && mv -f "$OUT/$(basename "$f").tmp" "$OUT/$(basename "$f")"
+    done
+    journalctl -b --no-pager -o short-monotonic 2>/dev/null \
+        | grep -iE 'anaconda|tmpfiles|I/O error|squashfs|blk_update_request|ostree|bootc' \
+        | tail -n 3000 > "$OUT/journal.txt.tmp" && chmod 0644 "$OUT/journal.txt.tmp" \
+        && mv -f "$OUT/journal.txt.tmp" "$OUT/journal.txt"
+}
+
+while true; do
+    copy_once
+    sleep 5
+done

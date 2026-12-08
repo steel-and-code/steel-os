@@ -1,0 +1,14 @@
+# Steel OS installer USB: keeps a copy of the installer's logs that Report a
+# problem can read (see /usr/libexec/steel-os-install-logs-copy).
+[Unit]
+Description=Steel OS: readable copy of the installer logs
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/steel-os-install-logs-copy
+Restart=always
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=multi-user.target
