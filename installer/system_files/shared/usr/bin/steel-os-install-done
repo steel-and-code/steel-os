@@ -19,15 +19,38 @@ rm -f "$HOME/Desktop/liveinst.desktop" "$HOME/.local/share/applications/liveinst
 
 text="<big><b>Steel OS is installed</b></big>\n\nRemove the USB stick or disc you installed from,\nthen click <b>Restart now</b>. Steel OS starts from the disk,\nand its welcome appears after you log in."
 
+# The one-time password chosen before the install (steel-os-secure-boot-question).
+password="$(head -n 1 /run/steel-os-secure-boot-password 2>/dev/null || true)"
+[[ "$password" =~ ^[A-Za-z0-9]{4,32}$ ]] || password="steelos"
+KEY=/usr/share/ublue-os/sb_pubkey.der
+
+# Secure Boot on but the key isn't queued (the installer's attempt failed):
+# try once more here, so the PC doesn't stop at "bad shim signature".
+if [[ -e /run/steel-os-secure-boot-key-failed && -f "$KEY" ]]; then
+    printf '%s\n%s\n' "$password" "$password" | sudo -n mokutil --import "$KEY" >/dev/null 2>&1 || true
+    sudo -n mokutil --timeout -1 >/dev/null 2>&1 || true
+    if LC_ALL=C mokutil -t "$KEY" 2>/dev/null | grep -q "is already in the enrollment request"; then
+        sudo -n rm -f /run/steel-os-secure-boot-key-failed
+        sudo -n touch /run/steel-os-secure-boot-key
+    fi
+fi
+
 # Secure Boot is on: the PC shows a blue key screen once at the next start
 # (the installer asked it to trust the Steel OS driver key).
 if [[ -e /run/steel-os-secure-boot-key ]]; then
     text+="\n\n<b>One blue screen first (Secure Boot, only this once)</b>\n
 1. Press any key, then choose <b>Enroll MOK</b>.
 2. Choose <b>Continue</b>, then <b>Yes</b>.
-3. Type the password <b>steelos</b> and press Enter.
+3. Type the password <b>$password</b> and press Enter.
 4. Choose <b>Reboot</b>. Steel OS then starts normally.\n
-<b>Don't choose "Continue boot"</b>: Steel OS can't start with Secure Boot on until the key is trusted."
+<b>Don't choose \"Continue boot\"</b>: Steel OS can't start with Secure Boot on until the key is trusted."
+elif [[ -e /run/steel-os-secure-boot-key-failed ]]; then
+    text+="\n\n<span foreground='#F2641E'><b>Secure Boot: the PC couldn't be set up to trust Steel OS</b></span>\n
+With Secure Boot on, Steel OS won't start (\"bad shim signature\") until it is.
+Before restarting, choose one:
+  • <b>Turn Secure Boot off</b> in the PC's firmware settings (often F2 or Del at start-up),
+    then restart. Steel OS starts normally; Steel OS Help explains turning it back on later.
+  • Or click <b>Report a problem</b> in the start menu so we can help."
 fi
 
 yad --on-top --center --buttons-layout=center --text-align=center \

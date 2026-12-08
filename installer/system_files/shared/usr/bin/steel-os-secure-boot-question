@@ -1,0 +1,59 @@
+#!/usr/bin/bash
+# Steel OS installer: asks for the one-time Secure Boot password, before the
+# install, on PCs with Secure Boot on.
+#
+# Steel OS's drivers are signed with its own key, and a PC with Secure Boot on
+# must be told once to trust it: the first restart after installing shows a
+# blue screen (MokManager) that asks for a password chosen now. People who
+# never saw it explained skipped that screen and ended at "bad shim signature"
+# (T, 2026-12-08: "it should ask me that and strongly recommend steelos").
+#
+# Prints the password on stdout (steelos unless the person typed another).
+# Run as the live session's user by the installer's %pre script.
+
+set -uo pipefail
+
+RECOMMENDED="steelos"
+password="$RECOMMENDED"
+problem=""
+
+command -v yad >/dev/null 2>&1 || { echo "$RECOMMENDED"; exit 0; }
+
+while true; do
+    text="<big><b>Secure Boot is on: one blue screen after installing</b></big>
+
+Secure Boot keeps your PC safe, and Steel OS works with it. Your PC just
+has to be told <b>once</b> to trust Steel OS's driver key.
+
+<b>The first time the PC restarts after installing</b>, a <b>blue screen</b> appears:
+  1. Press any key, then choose <b>Enroll MOK</b>.
+  2. Choose <b>Continue</b>, then <b>Yes</b>.
+  3. Type the password below and press Enter.
+  4. Choose <b>Reboot</b>. Steel OS then starts normally.
+
+<b>We strongly recommend keeping the password steelos.</b> It is easy to
+remember and it is only used this once, on that blue screen.
+Don't choose <b>Continue boot</b> there: Steel OS can't start until the key is trusted."
+    [[ -n "$problem" ]] && text+="
+
+<span foreground='#F2641E'><b>$problem</b></span>"
+
+    out="$(yad --form --on-top --center --no-escape --borders=16 --width=620 \
+        --title="Secure Boot password" --window-icon=steel-os --image=dialog-password \
+        --text="$text" \
+        --field="One-time password (recommended: steelos)" "$password" \
+        --button="Use this password:0")" || out="$RECOMMENDED|"
+    password="${out%%|*}"
+    password="${password//[[:space:]]/}"
+    [[ -z "$password" ]] && password="$RECOMMENDED"
+    # The blue screen uses a US keyboard layout, whatever the PC's own layout,
+    # so symbols and accents may come out differently there.
+    if [[ ! "$password" =~ ^[A-Za-z0-9]{4,32}$ ]]; then
+        problem="Please use 4 to 32 letters and numbers only (no spaces or symbols), or keep steelos."
+        password="$RECOMMENDED"
+        continue
+    fi
+    break
+done
+
+echo "$password"
