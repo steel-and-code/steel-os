@@ -1,0 +1,99 @@
+#!/usr/bin/bash
+# Steel OS: this computer's specs in plain English, in the terminal.
+#
+#   specs   (or steel-os-specs)
+#
+# Processor, graphics card and its memory (VRAM), memory (RAM), every drive
+# (SSD, NVMe SSD, hard drive, USB) with its size and free space, the model and
+# Steel OS version. No password needed; nothing is sent anywhere. Asked for by
+# T (2026-12-08): "an easy way to see the system specs like cpu gpu vram ram
+# ssd hdd". fastfetch shows more detail for enthusiasts.
+
+set -uo pipefail
+
+if [[ -t 1 ]]; then B=$'\e[1m'; D=$'\e[2m'; O=$'\e[38;2;242;100;30m'; R=$'\e[0m'; else B="" D="" O="" R=""; fi
+row() { printf '  %s%-14s%s %s\n' "$B" "$1" "$R" "$2"; }
+gb() { awk -v b="$1" 'BEGIN { g = b / 1073741824; if (g >= 100) printf "%.0f GB", g; else printf "%.1f GB", g }'; }
+
+printf '\n%sThis computer%s\n\n' "$O$B" "$R"
+
+# Model and Steel OS
+vendor="$(cat /sys/devices/virtual/dmi/id/sys_vendor 2>/dev/null)"
+product="$(cat /sys/devices/virtual/dmi/id/product_name 2>/dev/null)"
+[[ -n "$vendor$product" ]] && row "Model" "$(echo "$vendor $product" | sed 's/  */ /g; s/^ //')"
+row "Steel OS" "$(cat /usr/share/steel-os/version 2>/dev/null || echo unknown)"
+
+# Processor: name, cores and threads, top speed
+cpu="$(lscpu 2>/dev/null | sed -n 's/^Model name: *//p' | head -1)"
+cores="$(lscpu -p=core,socket 2>/dev/null | grep -v '^#' | sort -u | wc -l)"
+threads="$(nproc 2>/dev/null)"
+mhz="$(lscpu 2>/dev/null | sed -n 's/^CPU max MHz: *//p' | head -1)"
+extra="$cores cores, $threads threads"
+[[ -n "$mhz" ]] && extra+=", up to $(awk -v m="$mhz" 'BEGIN { printf "%.1f GHz", m / 1000 }')"
+row "Processor" "${cpu:-unknown}"
+row "" "$D$extra$R"
+
+# Graphics: every card, with its own memory where the system can tell
+printf '\n'
+shown=0
+for dev in /sys/bus/pci/devices/*; do
+    class="$(cat "$dev/class" 2>/dev/null)"
+    [[ "$class" == 0x03* ]] || continue
+    slot="$(basename "$dev")"
+    name="$(lspci -s "$slot" 2>/dev/null | cut -d: -f3- | sed 's/^ *//; s/ (rev [0-9a-f]*)$//')"
+    vendor_id="$(cat "$dev/vendor" 2>/dev/null)"
+    vram=""
+    if [[ -r "$dev/mem_info_vram_total" ]]; then
+        # AMD: the card reports its own memory
+        bytes="$(cat "$dev/mem_info_vram_total")"
+        (( bytes > 536870912 )) && vram="$(gb "$bytes") video memory (VRAM)" || vram="shares the computer's memory"
+    elif [[ "$vendor_id" == 0x10de ]] && command -v nvidia-smi >/dev/null 2>&1; then
+        # NVIDIA with its own driver
+        mib="$(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits -i "$slot" 2>/dev/null | head -1 | tr -dc 0-9)"
+        [[ -n "$mib" ]] && vram="$(gb $(( mib * 1048576 ))) video memory (VRAM)"
+    elif [[ "$vendor_id" == 0x8086 ]]; then
+        vram="built into the processor, shares the computer's memory"
+    fi
+    [[ -z "$vram" && "$vendor_id" == 0x10de ]] && vram="video memory shown once the NVIDIA driver is running"
+    row "$([[ $shown -eq 0 ]] && echo Graphics)" "${name:-unknown}"
+    [[ -n "$vram" ]] && row "" "$D$vram$R"
+    shown=1
+done
+(( shown )) || row "Graphics" "unknown"
+
+# Memory (RAM)
+printf '\n'
+mem_kb="$(awk '/^MemTotal/ {print $2}' /proc/meminfo)"
+row "Memory (RAM)" "$(gb $(( mem_kb * 1024 )))"
+avail_kb="$(awk '/^MemAvailable/ {print $2}' /proc/meminfo)"
+[[ -n "$avail_kb" ]] && row "" "$D$(gb $(( avail_kb * 1024 ))) free right now$R"
+
+# Drives: SSD, NVMe SSD, hard drive or USB, with size and model
+printf '\n'
+first=1
+while IFS= read -r line; do
+    name="" size=0 rota=0 tran="" rm=0 type=""
+    eval "$(sed -E 's/(^| )([A-Z]+)=/\1\L\2=/g' <<< "$line")"   # NAME="sda" ... -> name="sda" ...
+    [[ "$type" == disk && ! "$name" =~ ^(loop|zram|sr|ram) ]] || continue
+    model="$(cat "/sys/block/$name/device/model" 2>/dev/null | sed 's/ *$//')"
+    if [[ "$tran" == usb || "$rm" == 1 ]]; then kind="USB drive"
+    elif [[ "$tran" == nvme || "$name" == nvme* ]]; then kind="NVMe SSD"
+    elif [[ "$rota" == 1 ]]; then kind="Hard drive (HDD)"
+    else kind="SSD"; fi
+    row "$([[ $first -eq 1 ]] && echo Drives)" "$kind, $(gb "$size")${model:+  $D$model$R}"
+    first=0
+done < <(lsblk -dbnP -o NAME,SIZE,ROTA,TRAN,RM,TYPE 2>/dev/null)
+(( first )) && row "Drives" "unknown"
+
+# Free space where your files are (home folder)
+read -r size avail < <(df -B1 --output=size,avail "$HOME" 2>/dev/null | tail -n 1)
+[[ -n "${size:-}" ]] && row "" "${D}Your files: $(gb "$avail") free of $(gb "$size")$R"
+
+# Secure Boot
+sb="$(mokutil --sb-state 2>/dev/null | head -1)"
+if [[ -n "$sb" ]]; then
+    printf '\n'
+    [[ "$sb" == *enabled* ]] && row "Secure Boot" "on" || row "Secure Boot" "off"
+fi
+
+printf '\n%sMore detail: fastfetch. Something wrong? Report a problem in the start menu.%s\n\n' "$D" "$R"
