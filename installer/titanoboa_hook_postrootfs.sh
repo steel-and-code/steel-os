@@ -34,6 +34,29 @@ if grep -rqs 'bugzilla' /usr/lib/os-release /etc/os-release; then
 fi
 grep -h '^BUG_REPORT_URL=' /usr/lib/os-release /etc/os-release
 
+# Steel OS: a real /mnt on the installer USB stick, or every install fails at
+# its end. The installer mounts the new system at /mnt/sysroot and then runs
+# "systemd-tmpfiles --create --boot --root=/mnt/sysroot". In the image /mnt is
+# a symlink to var/mnt, so that root resolves to /var/mnt/sysroot while the
+# paths stay under /mnt/sysroot; since Fedora 45, systemd-tmpfiles refuses to
+# label them and exits with code 73 ("PayloadInstallationError: The command
+# 'systemd-tmpfiles --create --boot ...'"). Seen on Steel OS 1.3.5 and 1.3.10,
+# December 2026; other Fedora 45 based systems hit and fixed the same thing.
+# The live session only: the installed system keeps its own /mnt symlink.
+if [[ -L /mnt ]]; then
+    rm /mnt
+    mkdir -m 0755 /mnt
+fi
+if [[ -L /mnt || ! -d /mnt ]]; then
+    echo "Steel OS: /mnt is not a real directory; installs would fail at systemd-tmpfiles" >&2
+    exit 1
+fi
+
+# Steel OS: a readable copy of the installer's logs in /run/steel-os-install-logs,
+# so Report a problem can attach them (steel-os-install-logs-copy).
+chmod 0755 /usr/libexec/steel-os-install-logs-copy
+systemctl enable steel-os-install-logs.service
+
 # Steel OS (STEEL-35): "Use entire disk" preselected and "Finish" on the last
 # installer screen. See installer/patch-anaconda-webui.py.
 python3 /src/patch-anaconda-webui.py /usr/share/cockpit/anaconda-webui

@@ -17,19 +17,24 @@
 
 set -uo pipefail
 
-LOGS=(/tmp/anaconda.log /tmp/packaging.log /tmp/program.log /tmp/storage.log)
+# The readable copies first (steel-os-install-logs.service), then the originals.
+C=/run/steel-os-install-logs
+LOGS=("$C/anaconda.log" "$C/packaging.log" "$C/program.log" "$C/storage.log"
+      /tmp/anaconda.log /tmp/packaging.log /tmp/program.log /tmp/storage.log)
+# grep without sudo finds the copies; sudo is the fallback for the originals.
+rgrep() { grep "$@" 2>/dev/null || sudo -n grep "$@" 2>/dev/null || sudo grep "$@" 2>/dev/null; }
 # Every critical installer error is an org.fedoraproject.Anaconda.*InstallationError;
 # NonCriticalInstallationError is a warning the installer carries on after.
 # A crash in the installer's own code (a "pyanaconda" error) leaves a crash
 # report, /tmp/anaconda-tb-*, instead: its first lines name the error.
 failure() {
     local tb
-    tb="$(find /tmp -maxdepth 1 -name 'anaconda-tb-*' 2>/dev/null | head -n 1)"
+    tb="$(find /tmp "$C" -maxdepth 1 -name 'anaconda-tb-*' 2>/dev/null | head -n 1)"
     if [[ -n "$tb" ]]; then
-        sudo grep -hsE -m 3 'Error|Exception' "$tb" 2>/dev/null || echo "The installer stopped unexpectedly."
+        rgrep -hsE -m 3 'Error|Exception' "$tb" 2>/dev/null || echo "The installer stopped unexpectedly."
         return
     fi
-    sudo grep -hsE '[A-Za-z]*InstallationError|Installation of the system failed' "${LOGS[@]}" 2>/dev/null \
+    rgrep -hsE '[A-Za-z]*InstallationError|Installation of the system failed' "${LOGS[@]}" 2>/dev/null \
         | grep -v 'NonCritical' | tail -n 3
 }
 
@@ -47,7 +52,7 @@ done
 sleep 3
 /usr/libexec/steel-os-install-log /tmp/steel-os-install-log.txt || true
 
-if sudo grep -qsiE 'input/output error|I/O error|integrity checksum failed|checksum mismatch' "${LOGS[@]}" 2>/dev/null; then
+if rgrep -qsiE 'input/output error|I/O error|integrity checksum failed|checksum mismatch' "${LOGS[@]}" 2>/dev/null; then
     text="<big><b>Part of Steel OS on the USB stick is missing or damaged</b></big>\n
 The installer couldn't read part of Steel OS correctly from the USB stick.
 This is almost always the download, the stick or the port, not your PC or the disk you chose.\n

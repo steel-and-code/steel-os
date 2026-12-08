@@ -18,16 +18,23 @@ set -uo pipefail
 
 out="${1:?usage: steel-os-install-log FILE}"
 
-# The live session's user can read root's files without a password; an
-# installed PC never asks (sudo -n), it just finds nothing.
-read_root() { sudo -n cat -- "$1" 2>/dev/null || cat -- "$1" 2>/dev/null; }
+# The installer's own logs belong to root. On the USB stick a root service
+# keeps readable copies in /run/steel-os-install-logs (reading them through
+# sudo came back empty on 1.3.10); sudo -n is the fallback, and an installed
+# PC never asks for a password, it just finds nothing.
+COPIES=/run/steel-os-install-logs
+read_root() {
+    local copy="$COPIES/$(basename "$1")"
+    if [[ -s "$copy" ]]; then cat -- "$copy"; return; fi
+    sudo -n cat -- "$1" 2>/dev/null || cat -- "$1" 2>/dev/null
+}
 
 # Crash reports first (the error itself), then the logs, newest lines last.
-mapfile -t crashes < <(ls -1t /tmp/anaconda-tb-* 2>/dev/null)
+mapfile -t crashes < <(ls -1t /tmp/anaconda-tb-* "$COPIES"/anaconda-tb-* 2>/dev/null | awk -F/ '!seen[$NF]++')
 logs=()
 for f in /tmp/anaconda.log /tmp/packaging.log /tmp/program.log /tmp/storage.log \
          /tmp/dbus.log /tmp/dnf.librepo.log /tmp/anaconda-webui.log; do
-    [[ -e "$f" ]] && logs+=("$f")
+    [[ -e "$f" || -e "$COPIES/$(basename "$f")" ]] && logs+=("$f")
 done
 (( ${#crashes[@]} + ${#logs[@]} )) || exit 1
 
@@ -66,8 +73,18 @@ tmp="$(mktemp "${out}.XXXXXX")" || exit 1
         read_root "$f" | tail -n "$LOG_LINES" | hide_secrets
     done
     printf '\n===== Installer messages in the system journal (last 300) =====\n'
-    sudo -n journalctl -b --no-pager -o short-monotonic 2>/dev/null \
-        | grep -iE 'anaconda|webui|I/O error|squashfs|blk_update_request' | tail -n 300 | hide_secrets
+    if [[ -s "$COPIES/journal.txt" ]]; then
+        tail -n 300 "$COPIES/journal.txt"
+    else
+        sudo -n journalctl -b --no-pager -o short-monotonic 2>/dev/null \
+            | grep -iE 'anaconda|webui|tmpfiles|I/O error|squashfs|blk_update_request' | tail -n 300
+    fi | hide_secrets
+
+    # If the logs above are empty, this says why.
+    printf '\n===== How this log was gathered =====\n'
+    printf 'user %s; readable copies: %s; sudo -n: %s\n' "$(id -un)" \
+        "$([[ -d $COPIES ]] && echo yes || echo no)" "$(sudo -n true 2>/dev/null && echo works || echo refused)"
+    ls -l /tmp/anaconda* /tmp/*.log "$COPIES" 2>&1 | head -n 40
 } > "$tmp"
 
 # The server takes up to 4 MB; keep the start (the errors) if it is bigger.
