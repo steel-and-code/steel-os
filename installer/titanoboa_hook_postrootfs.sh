@@ -54,7 +54,7 @@ fi
 
 # Steel OS: a readable copy of the installer's logs in /run/steel-os-install-logs,
 # so Report a problem can attach them (steel-os-install-logs-copy).
-chmod 0755 /usr/libexec/steel-os-install-logs-copy
+chmod 0755 /usr/libexec/steel-os-install-logs-copy /usr/bin/steel-os-secure-boot-question
 systemctl enable steel-os-install-logs.service
 
 # Steel OS (STEEL-35): "Use entire disk" preselected and "Finish" on the last
@@ -127,6 +127,34 @@ if [[ \$IS_BITLOCKER =~ true ]]; then
 fi
 %end
 
+# Steel OS: with Secure Boot on, explain the blue key screen before installing
+# and ask for its one-time password (steelos recommended); the key enrollment
+# at the end of the install uses it. Never stops the install: steelos if the
+# question can't be shown.
+%pre --log=/tmp/anacoda_custom_logs/secure-boot-question.log
+rm -f /run/steel-os-secure-boot-password /run/steel-os-secure-boot-off
+if [[ -d /sys/firmware/efi ]] && LC_ALL=C mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
+    # The live desktop's screen, so the window shows (run0 starts it clean).
+    uid="\$(id -u liveuser)"
+    pw="\$(run0 --user=liveuser --setenv=XDG_RUNTIME_DIR=/run/user/\$uid --setenv=WAYLAND_DISPLAY=wayland-0 \
+        --setenv=DISPLAY=:0 --setenv=DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$uid/bus \
+        /usr/bin/steel-os-secure-boot-question 2>/dev/null | tail -n 1)"
+    # "I don't want Secure Boot": no key; the installed window reminds them to
+    # turn it off in the firmware before the first start.
+    if [[ "\$pw" == "OFF" ]]; then
+        touch /run/steel-os-secure-boot-off
+        echo "Secure Boot not wanted: no key, reminder to turn it off"
+        exit 0
+    fi
+    [[ "\$pw" =~ ^[A-Za-z0-9]{4,32}\$ ]] || pw="steelos"
+    printf '%s\n' "\$pw" > /run/steel-os-secure-boot-password
+    chmod 0644 /run/steel-os-secure-boot-password
+    echo "Secure Boot password chosen (\${#pw} characters)"
+else
+    echo "Secure Boot is off: no question"
+fi
+%end
+
 # Remove the efi dir, must match efi_dir from the profile config
 %pre-install --erroronfail
 rm -rf /mnt/sysroot/boot/efi/EFI/fedora
@@ -178,7 +206,10 @@ cat <<EOF >>/usr/share/anaconda/post-scripts/secureboot-enroll-key.ks
 %post --erroronfail --nochroot --log=/tmp/anacoda_custom_logs/secureboot-enroll-key.log
 set -oue pipefail
 
-readonly ENROLLMENT_PASSWORD="steelos"
+# The password chosen before the install (steel-os-secure-boot-question).
+ENROLLMENT_PASSWORD="\$(head -n 1 /run/steel-os-secure-boot-password 2>/dev/null || true)"
+[[ "\$ENROLLMENT_PASSWORD" =~ ^[A-Za-z0-9]{4,32}\$ ]] || ENROLLMENT_PASSWORD="steelos"
+readonly ENROLLMENT_PASSWORD
 readonly SECUREBOOT_KEY="$SECUREBOOT_KEY"
 
 if [[ ! -d "/sys/firmware/efi" ]]; then
@@ -205,6 +236,12 @@ if ! LC_ALL=C mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; th
 	exit 0
 fi
 
+# The person chose "I don't want Secure Boot" and will turn it off.
+if [[ -e /run/steel-os-secure-boot-off ]]; then
+	echo "Secure Boot not wanted. Skipping key enrollment."
+	exit 0
+fi
+
 mokutil --timeout -1 || :
 echo -e "\$ENROLLMENT_PASSWORD\n\$ENROLLMENT_PASSWORD" | mokutil --import "\$SECUREBOOT_KEY" || :
 %end
@@ -216,10 +253,22 @@ SECUREBOOT_KEY="$SECUREBOOT_KEY"
 SECUREBOOT_DOC_URL="$SECUREBOOT_DOC_URL"
 SECUREBOOT_DOC_URL_QR="$SECUREBOOT_DOC_URL_QR"
 
-# The "Steel OS is installed" box (steel-os-install-done) shows the steps
-# for the blue key screen when this mark exists.
-LC_ALL=C mokutil -t "\$SECUREBOOT_KEY" | grep -q "is already in the enrollment request" && \
-    touch /run/steel-os-secure-boot-key || :
+# The "Steel OS is installed" box (steel-os-install-done) reads these marks:
+#   steel-os-secure-boot-key          the blue key screen will appear: show its steps
+#   steel-os-secure-boot-key-enrolled the PC already trusts the key: nothing to do
+#   steel-os-secure-boot-key-failed   Secure Boot on but the key is not queued:
+#                                     try again, else explain (no "bad shim signature" surprise)
+state="\$(LC_ALL=C mokutil -t "\$SECUREBOOT_KEY" 2>&1 || true)"
+echo "mokutil -t: \$state"
+if grep -q "is already in the enrollment request" <<<"\$state"; then
+    touch /run/steel-os-secure-boot-key
+elif grep -q "is already enrolled" <<<"\$state"; then
+    touch /run/steel-os-secure-boot-key-enrolled
+elif [[ -e /run/steel-os-secure-boot-off ]]; then
+    : # the installed window reminds them to turn Secure Boot off
+elif [[ -d /sys/firmware/efi ]] && LC_ALL=C mokutil --sb-state 2>/dev/null | grep -qi "SecureBoot enabled"; then
+    touch /run/steel-os-secure-boot-key-failed
+fi
 %end
 EOF
 
