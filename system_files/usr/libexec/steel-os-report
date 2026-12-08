@@ -6,7 +6,9 @@
 # Idea, a title, what happened, and two ticks (include the screenshot, include
 # the computer details listed in the window). "See screenshot" opens it first.
 # Send posts it to steel-os.org/api/report, which files it in the Steel OS
-# team's private tracker and answers with a reference number. Nothing is sent
+# team's private tracker and answers with a reference number. Sent from the
+# installer USB stick, it also carries the installer's log (a third tick).
+# Nothing is sent
 # without clicking Send, and no account is needed. An email or Discord name is
 # optional (only so the team can ask a question). Each report carries the
 # installation's anonymous ID, so someone who abuses reports can be banned
@@ -70,6 +72,16 @@ details() {
 }
 DETAILS="$(details)"
 
+# 3. On the installer USB stick: the installer's log (its errors and what it
+# did; lines with a password hidden), so a failed install can be fixed from
+# the report, not only from a screenshot (T, 2026-12-07). An installed PC has
+# no installer log and sends none.
+LOG="$WORK/install-log.txt"
+rm -f "$LOG"
+gather_log() { /usr/libexec/steel-os-install-log "$LOG" 2>/dev/null && [[ -s "$LOG" ]]; }
+have_log=0; use_log=TRUE
+gather_log && have_log=1
+
 escape() { sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g' <<< "$1"; }
 
 kind="Problem"; title=""; text=""; contact=""; use_shot=TRUE; use_details=TRUE
@@ -123,6 +135,9 @@ Tell the Steel OS team what went wrong, or what you would like. It goes straight
 
 <i>No screenshot could be taken. Click <b>Choose pictures</b> to attach some.</i>"
     fi
+    (( have_log )) && intro+="
+
+<b>Installer log:</b> attached, so the team can see exactly where the install stopped (what the installer did and its errors; no passwords, no files)."
     [[ -n "$problem" ]] && intro+="
 
 <span foreground='#F2641E'><b>$(escape "$problem")</b></span>"
@@ -130,6 +145,9 @@ Tell the Steel OS team what went wrong, or what you would like. It goes straight
     combo="Problem!Idea"
     [[ "$kind" == "Idea" ]] && combo="Problem!^Idea"
     [[ "$kind" == "Problem" ]] && combo="^Problem!Idea"
+
+    log_field=()
+    (( have_log )) && log_field=(--field="Include the installer log:CHK" "$use_log")
 
     buttons=(--button="Cancel:1")
     (( have_shot )) && buttons+=(--button="See pictures:2")
@@ -147,11 +165,13 @@ Tell the Steel OS team what went wrong, or what you would like. It goes straight
         --field="How can we reach you? (optional, an email or Discord name, only to ask you something)" "$contact" \
         --field="Include the pictures:CHK" "$use_shot" \
         --field="Include the computer details:CHK" "$use_details" \
+        "${log_field[@]}" \
         "${buttons[@]}")"
     rc=$?
     [[ $rc -eq 0 || $rc -eq 2 || $rc -eq 3 ]] || exit 0
 
-    IFS=$'\x1f' read -r kind title text contact use_shot use_details _ <<< "$out"
+    IFS=$'\x1f' read -r kind title text contact use_shot use_details new_log _ <<< "$out"
+    (( have_log )) && use_log="${new_log:-TRUE}"
     text="$(printf '%s' "$text" | sed 's/\\n/\n/g')"
 
     if [[ $rc -eq 2 ]]; then
@@ -181,6 +201,11 @@ Tell the Steel OS team what went wrong, or what you would like. It goes straight
     fi
     if [[ "$use_shot" == "TRUE" && $have_shot -eq 1 ]]; then
         for s in "${SHOTS[@]}"; do args+=(-F "screenshot=@$s;type=$(mime_of "$s")"); done
+    fi
+    if [[ "$use_log" == "TRUE" && $have_log -eq 1 ]]; then
+        # Gathered again, so it has everything up to the moment of sending.
+        gather_log || true
+        [[ -s "$LOG" ]] && args+=(-F "log=@$LOG;type=text/plain;filename=install-log.txt")
     fi
 
     answer="$(printf '%s' "$title" | curl "${args[@]}" "$ENDPOINT" 2>/dev/null)"

@@ -11,13 +11,24 @@
 # damaged: an incomplete download, a bad copy, a worn stick or a loose port.
 # These are the most common causes (1.3.1 and 1.3.5 installs, November 2026;
 # one was a download cut short by 956 MB).
+#
+# Either way the installer's logs are saved to /tmp/steel-os-install-log.txt,
+# and every report sent from the USB stick carries them.
 
 set -uo pipefail
 
 LOGS=(/tmp/anaconda.log /tmp/packaging.log /tmp/program.log /tmp/storage.log)
 # Every critical installer error is an org.fedoraproject.Anaconda.*InstallationError;
 # NonCriticalInstallationError is a warning the installer carries on after.
+# A crash in the installer's own code (a "pyanaconda" error) leaves a crash
+# report, /tmp/anaconda-tb-*, instead: its first lines name the error.
 failure() {
+    local tb
+    tb="$(find /tmp -maxdepth 1 -name 'anaconda-tb-*' 2>/dev/null | head -n 1)"
+    if [[ -n "$tb" ]]; then
+        sudo grep -hsE -m 3 'Error|Exception' "$tb" 2>/dev/null || echo "The installer stopped unexpectedly."
+        return
+    fi
     sudo grep -hsE '[A-Za-z]*InstallationError|Installation of the system failed' "${LOGS[@]}" 2>/dev/null \
         | grep -v 'NonCritical' | tail -n 3
 }
@@ -30,6 +41,12 @@ until [[ -e /run/steel-os-installed ]]; do
 done
 [[ -z "$found" ]] && exit 0
 
+# The whole error goes in a log file, which Report a problem attaches to the
+# report (steel-os-install-log; T, 2026-12-07). A moment first, so the installer
+# has finished writing its crash report.
+sleep 3
+/usr/libexec/steel-os-install-log /tmp/steel-os-install-log.txt || true
+
 if sudo grep -qsiE 'input/output error|I/O error|integrity checksum failed|checksum mismatch' "${LOGS[@]}" 2>/dev/null; then
     text="<big><b>Part of Steel OS on the USB stick is missing or damaged</b></big>\n
 The installer couldn't read part of Steel OS correctly from the USB stick.
@@ -39,11 +56,13 @@ This is almost always the download, the stick or the port, not your PC or the di
 2. Write it to the USB stick again, ideally with Fedora Media Writer, which checks the stick.
 3. Plug the stick into a USB port on the <b>back</b> of the PC.
 4. If it stops the same way, use a different USB stick.\n
-Then install again. The disk you chose may be half-written; installing again replaces it."
+Then install again. The disk you chose may be half-written; installing again replaces it.
+Still stuck? <b>Report a problem</b> sends us the installer's log with it."
 else
     text="<big><b>The installation stopped with an error</b></big>\n
 Steel OS isn't installed yet. Please tell us what happened with
-<b>Report a problem</b>: the details below go with it, so we can fix it.\n
+<b>Report a problem</b>: the installer's log goes with it, so we can see
+exactly what went wrong and fix it.\n
 <tt>$(printf '%s\n' "$found" | cut -c1-120 | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')</tt>"
 fi
 

@@ -1,0 +1,78 @@
+#!/usr/bin/bash
+# Steel OS: gathers the installer's logs into one text file, for a report.
+#
+# Usage: steel-os-install-log FILE
+#
+# Only does something on the installer USB stick, where the installer writes
+# its logs to /tmp (anaconda.log and the others) and a crash report
+# (anaconda-tb-*) when it stops with an error. "Installation failed" saves it
+# straight away (steel-os-install-failed), and Report a problem gathers it
+# again and attaches it to every report sent from the USB stick, so the team
+# sees the real error, not only a screenshot of it (T, 2026-12-07).
+#
+# On an installed PC there are no installer logs in /tmp: it writes nothing and
+# exits 1. Lines that mention a password or passphrase are blanked; no kickstart
+# files (they hold the account settings) are included.
+
+set -uo pipefail
+
+out="${1:?usage: steel-os-install-log FILE}"
+
+# The live session's user can read root's files without a password; an
+# installed PC never asks (sudo -n), it just finds nothing.
+read_root() { sudo -n cat -- "$1" 2>/dev/null || cat -- "$1" 2>/dev/null; }
+
+# Crash reports first (the error itself), then the logs, newest lines last.
+mapfile -t crashes < <(ls -1t /tmp/anaconda-tb-* 2>/dev/null)
+logs=()
+for f in /tmp/anaconda.log /tmp/packaging.log /tmp/program.log /tmp/storage.log \
+         /tmp/dbus.log /tmp/dnf.librepo.log /tmp/anaconda-webui.log; do
+    [[ -e "$f" ]] && logs+=("$f")
+done
+(( ${#crashes[@]} + ${#logs[@]} )) || exit 1
+
+# Lines kept from the end of each log (the error is near the end), and from
+# the start of each crash report (the error and where it happened come first).
+LOG_LINES=2000
+CRASH_LINES=1500
+
+hide_secrets() { sed -E 's/^(.*)(password|passphrase|passwd)(.*)$/\1\2 [hidden by Steel OS]/I'; }
+
+tmp="$(mktemp "${out}.XXXXXX")" || exit 1
+{
+    printf 'Steel OS installer log, gathered %s\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
+    printf 'Steel OS: %s, build %s\n' "$(cat /usr/share/steel-os/version 2>/dev/null || echo unknown)" \
+        "$(cat /usr/share/steel-os/build 2>/dev/null || echo unknown)"
+    printf 'Lines that mention a password are hidden.\n'
+
+    # The errors the installer reported, on their own, so they are easy to find.
+    printf '\n===== Errors =====\n'
+    # A crash report starts with the traceback; its error line ends it.
+    for f in "${crashes[@]:0:1}"; do
+        read_root "$f" | head -n 80 | grep -E '^[A-Za-z_.]*(Error|Exception)\b' | head -n 3 \
+            | sed "s|^|$(basename "$f"): |"
+    done | hide_secrets
+    for f in "${logs[@]}"; do
+        read_root "$f" | grep -iE 'error|traceback|failed|checksum' \
+            | grep -v 'NonCritical' | tail -n 40 | sed "s|^|$(basename "$f"): |"
+    done | hide_secrets
+
+    for f in "${crashes[@]:0:2}"; do
+        printf '\n===== %s (crash report, first %s lines) =====\n' "$(basename "$f")" "$CRASH_LINES"
+        read_root "$f" | head -n "$CRASH_LINES" | hide_secrets
+    done
+    for f in "${logs[@]}"; do
+        printf '\n===== %s (last %s lines) =====\n' "$(basename "$f")" "$LOG_LINES"
+        read_root "$f" | tail -n "$LOG_LINES" | hide_secrets
+    done
+    printf '\n===== Installer messages in the system journal (last 300) =====\n'
+    sudo -n journalctl -b --no-pager -o short-monotonic 2>/dev/null \
+        | grep -iE 'anaconda|webui|I/O error|squashfs|blk_update_request' | tail -n 300 | hide_secrets
+} > "$tmp"
+
+# The server takes up to 4 MB; keep the start (the errors) if it is bigger.
+if (( $(stat -c %s "$tmp") > 4000000 )); then
+    head -c 3990000 "$tmp" > "$tmp.cut" && printf '\n[cut to 4 MB]\n' >> "$tmp.cut" && mv "$tmp.cut" "$tmp"
+fi
+chmod 0644 "$tmp"
+mv "$tmp" "$out"
