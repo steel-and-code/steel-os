@@ -123,6 +123,11 @@ echo "Steel OS version $(cat /usr/share/steel-os/version), build $(cat /usr/shar
 # shows image digests). It also prints under the terminal's welcome message.
 chmod 0755 /usr/bin/steel-os-version
 /usr/bin/steel-os-version --short
+# steel-os-specs (or just "specs"): processor, graphics and its memory (VRAM),
+# memory, drives (SSD, NVMe, hard drive, USB) and free space, in plain English.
+chmod 0755 /usr/bin/steel-os-specs
+ln -sf steel-os-specs /usr/bin/specs
+/usr/bin/steel-os-specs
 # Bazzite rewrites Fedora's /usr/lib/os-release in its build (see Bazzite's
 # build_files/image-info). We do the same on top, changing only the fields
 # that name the OS. ID stays "bazzite" and image-info.json stays untouched,
