@@ -3,7 +3,8 @@
 #
 #   specs   (or steel-os-specs)
 #
-# Processor, graphics card and its memory (VRAM), memory (RAM), every drive
+# Processor, graphics card and its memory (VRAM), memory (RAM) with its type
+# (DDR4, DDR5) and speed, every drive
 # (SSD, NVMe SSD, hard drive, USB) with its size and free space, the model and
 # Steel OS version. No password needed; nothing is sent anywhere. Asked for by
 # T (2026-12-08): "an easy way to see the system specs like cpu gpu vram ram
@@ -64,7 +65,18 @@ done
 # Memory (RAM)
 printf '\n'
 mem_kb="$(awk '/^MemTotal/ {print $2}' /proc/meminfo)"
-row "Memory (RAM)" "$(gb $(( mem_kb * 1024 )))"
+# Type (DDR4, DDR5...) and speed come from the details the system reads from
+# the memory at start-up (udev's dmi_memory_id), readable without a password.
+# Not shown when the computer doesn't say (virtual machines, some laptops).
+# Graphics memory type (GDDR5, GDDR6...) isn't reported by the drivers at all.
+mprops="$(udevadm info --query=property --path=/sys/devices/virtual/dmi/id 2>/dev/null)"
+mtype="$(sed -n 's/^MEMORY_DEVICE_[0-9]*_TYPE=//p' <<< "$mprops" | grep -viE '^(unknown|other|)$' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }')"
+mspeed="$(sed -n 's/^MEMORY_DEVICE_[0-9]*_CONFIGURED_SPEED_MTS=//p' <<< "$mprops" | grep -E '^[1-9][0-9]*$' | sort -n | head -1)"
+[[ -z "$mspeed" ]] && mspeed="$(sed -n 's/^MEMORY_DEVICE_[0-9]*_SPEED_MTS=//p' <<< "$mprops" | grep -E '^[1-9][0-9]*$' | sort -n | head -1)"
+mdesc="$(gb $(( mem_kb * 1024 )))"
+[[ -n "$mtype" ]] && mdesc+=" $mtype"
+[[ -n "$mspeed" ]] && mdesc+=", speed $mspeed MT/s"
+row "Memory (RAM)" "$mdesc"
 avail_kb="$(awk '/^MemAvailable/ {print $2}' /proc/meminfo)"
 [[ -n "$avail_kb" ]] && row "" "$D$(gb $(( avail_kb * 1024 ))) free right now$R"
 
