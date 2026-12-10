@@ -192,21 +192,22 @@ services --enabled=sshd
 bootloader --append="console=tty0 console=ttyS0,115200"
 poweroff
 
-# Runs after the installer's own steps: what they did, kept on the installed
-# disk (/var/steel-os-install-test/). Then the key request is withdrawn: the
+# Runs after the installer's own steps: writes down what they did
+# (/root/install-result.txt) and waits, at most 10 minutes, until the test has
+# read it and the installer logs (/root/install-result-read), before the
+# installer powers the machine off. Then the key request is withdrawn: the
 # test can't type the password on the blue screen, so the installed boot
 # trusts the key in the firmware instead.
 %post --nochroot --log=/tmp/anacoda_custom_logs/zz-test-record.log
-d="\$(ls -d /mnt/sysimage/ostree/deploy/*/var | head -n 1)/steel-os-install-test"
-mkdir -p "\$d"
 {
     echo "installed-mark: \$([ -e /run/steel-os-installed ] && echo yes || echo no)"
     echo "sb-state: \$(mokutil --sb-state 2>&1 | head -n 1)"
     echo "password-file: \$(cat /run/steel-os-secure-boot-password 2>/dev/null || echo none)"
     echo "key-test: \$(mokutil -t /usr/share/ublue-os/sb_pubkey.der 2>&1 | head -n 1)"
     echo "marks: \$(ls /run/steel-os-secure-boot-* 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
-} > "\$d/result.txt"
-cp -r /tmp/anacoda_custom_logs "\$d/" 2>/dev/null || :
+} > /root/install-result.tmp
+mv /root/install-result.tmp /root/install-result.txt
+for i in \$(seq 1 120); do [ -e /root/install-result-read ] && break; sleep 5; done
 mokutil --revoke-import 2>/dev/null || :
 %end
 EOF
@@ -246,6 +247,7 @@ vm 'systemd-run --unit=steel-os-test-install --service-type=exec \
     -p StandardOutput=file:/root/install.log -p StandardError=file:/root/install.log \
     /root/install.sh'
 last_progress=""
+result=""
 # Anaconda powers the virtual machine off when the install succeeds
 while vm_running; do
     if (( SECONDS - started > INSTALL_TIMEOUT )); then
@@ -267,6 +269,15 @@ while vm_running; do
         screenshot 02-install-stopped
         collect_live_logs
         fail "The installer stopped without finishing (${state}); logs in the test results"
+    fi
+    # The last install step wrote down what the installer did: read it and
+    # the installer logs, then let the installer finish
+    if [[ -z "${result}" ]] && vm 'test -s /root/install-result.txt' 2>/dev/null; then
+        result="$(vm 'cat /root/install-result.txt' || true)"
+        echo "What the installer did:"
+        echo "${result}"
+        collect_live_logs >/dev/null
+        vm 'touch /root/install-result-read' || true
     fi
     progress="$(vm 'tail -n 1 /tmp/anaconda.log' 2>/dev/null | cut -c 1-200 || true)"
     if [[ -n "${progress}" && "${progress}" != "${last_progress}" ]]; then
@@ -314,11 +325,6 @@ sb="$(vm 'mokutil --sb-state' 2>&1 || true)"
 echo "Installed system: ${sb}"
 grep -q 'SecureBoot enabled' <<< "${sb}" || error "The installed system did not start with Secure Boot on (${sb})"
 
-result="$(vm 'cat /var/steel-os-install-test/result.txt' 2>/dev/null || true)"
-echo "${result}"
-mkdir -p "${OUT}/installed-logs"
-vm 'tar -cz -C /var/steel-os-install-test . 2>/dev/null; true' | tar -xz -C "${OUT}/installed-logs" 2>/dev/null || true
-vm 'tar -cz -C /var/log anaconda 2>/dev/null; true' | tar -xz -C "${OUT}/installed-logs" 2>/dev/null || true
 [[ -n "${result}" ]] || error "The installer's record of the install is missing (the last install step did not run)"
 grep -q '^installed-mark: yes' <<< "${result}" \
     || error "The installer did not mark the install as finished (no \"Steel OS is installed\" window for the person)"
