@@ -1,0 +1,109 @@
+---
+# Steel OS: install the installer in a virtual machine before it is published.
+#
+# Called by "Build disk images" after every installer build: the upload to
+# downloads.steel-os.org only happens when this passes, so an installer that
+# can't install never reaches the download page (in November 2026 every
+# install failed for a month at the last step, and nobody could tell).
+# Can also be run by hand from the Actions tab on an installer an earlier
+# "Build disk images" run made: give that run's number (from its address).
+#
+# What it checks: tests/iso-install-test.sh. Screenshots and installer logs
+# are in the run's Artifacts ("installer-test-results").
+name: Installer test
+
+on:
+  workflow_call:
+    inputs:
+      artifact:
+        description: "Name of the installer artifact of this run"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      run-id:
+        description: "Run number of the \"Build disk images\" run whose installer to test (empty: the newest that succeeded)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  install-test:
+    name: Install in a virtual machine
+    runs-on: ubuntu-26.04
+    timeout-minutes: 180
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          tool-cache: true
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Tools for the virtual machine
+        run: |
+          # The runner's KVM, usable without root
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q
+          sudo apt-get install -yq qemu-system-x86 ovmf xorriso mtools socat jq openssl fdisk python3-venv
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q virt-firmware
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+          ls -l /dev/kvm
+          df -h /
+
+      # Called by "Build disk images": the installer this run just built.
+      - name: Get the installer (this run)
+        if: inputs.artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: ${{ runner.temp }}/iso
+
+      # Run by hand: the installer of an earlier "Build disk images" run.
+      - name: Find the installer (by hand)
+        id: pick
+        if: inputs.artifact == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run-id }}
+        run: |
+          set -euo pipefail
+          run="${RUN_ID:-$(gh run list -R "$GITHUB_REPOSITORY" --workflow build-disk.yml --status success -L 1 --json databaseId -q '.[0].databaseId')}"
+          name="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" -q '.artifacts[] | select(.name | startswith("steel-os-installer-")) | .name' | head -n 1)"
+          [[ -n "$name" ]] || { echo "::error::Run $run has no installer artifact"; exit 1; }
+          echo "Testing $name from run $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+
+      - name: Get the installer (by hand)
+        if: inputs.artifact == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.pick.outputs.name }}
+          run-id: ${{ steps.pick.outputs.run }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/iso
+
+      - name: Install Steel OS from the installer and start it
+        run: |
+          iso="$(ls "$RUNNER_TEMP"/iso/*.iso | head -n 1)"
+          echo "Installer: ${iso##*/}"
+          bash tests/iso-install-test.sh "$iso" "$RUNNER_TEMP/results"
+
+      - name: Keep the screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installer-test-results
+          path: ${{ runner.temp }}/results
+          if-no-files-found: ignore
+          retention-days: 30
+          overwrite: true
