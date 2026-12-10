@@ -23,7 +23,7 @@
 # by Steel & Code: Steel OS's live USB and checks, the Secure Boot question,
 # the key trusted for the installed boot.
 set -euo pipefail
-trap 'echo "::error::Command failed at line ${LINENO}: ${BASH_COMMAND}"' ERR
+trap 'echo "::error::Command failed at line ${LINENO}: ${BASH_COMMAND}"; [[ -n "${OUT:-}" ]] && echo "Test step failed at line ${LINENO}: ${BASH_COMMAND}" >> "${OUT}/errors.txt" || true' ERR
 
 ISO="$(realpath "$1")"
 OUT="$(realpath -m "$2")"
@@ -37,8 +37,9 @@ mkdir -p "${OUT}"
 errors=0
 
 log() { echo "::notice::$*"; }
-fail() { echo "::error::$*"; exit 1; }
-error() { echo "::error::$*"; errors=1; }
+# Errors also go to errors.txt in the results: the team alert quotes them.
+fail() { echo "::error::$*"; echo "$*" >> "${OUT}/errors.txt"; exit 1; }
+error() { echo "::error::$*"; echo "$*" >> "${OUT}/errors.txt"; errors=1; }
 
 cleanup() {
     if [[ -f "${WORK}/qemu.pid" ]]; then
