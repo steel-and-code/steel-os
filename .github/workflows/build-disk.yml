@@ -400,3 +400,63 @@ jobs:
           except Exception as e:  # noqa: BLE001
               print("Discord did not take the announcement:", e)
           PYEOF
+
+  # Tells the team, with nobody watching the Actions page: a failed installer
+  # test opens a Jira ticket in STEEL (or comments on the one already open)
+  # and posts in the private #reports channel on Discord; the next installer
+  # that passes and is published closes that ticket by itself.
+  # steel-os.org/api/build-alert does the Jira and Discord part (it has the
+  # Jira login); BUILD_ALERT_TOKEN is the shared secret, set in this
+  # repository and in the website's Cloudflare settings. If the website
+  # can't be reached, the failure goes straight to Discord instead.
+  alert:
+    name: Tell the team
+    needs: [build-iso, install-test, publish]
+    if: >-
+      always() && needs.build-iso.result == 'success' &&
+      (needs.install-test.result == 'failure' || needs.publish.result == 'success')
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Get the test's errors
+        if: needs.install-test.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installer-test-results
+          path: ${{ runner.temp }}/results
+
+      - name: Open, update or close the installer-test ticket
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.BUILD_ALERT_TOKEN }}
+          HOOK: ${{ secrets.DISCORD_REPORTS_WEBHOOK }}
+          STATUS: ${{ needs.install-test.result == 'failure' && 'failed' || 'passed' }}
+          VERSION: ${{ needs.build-iso.outputs.version }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -uo pipefail
+          details="$(tail -c 3000 "$RUNNER_TEMP/results/errors.txt" 2>/dev/null || true)"
+          [[ "$STATUS" == failed && -z "$details" ]] && details="The test stopped before it wrote its errors; see the test run."
+          body="$(jq -n --arg s "$STATUS" --arg v "$VERSION" --arg u "$RUN_URL" --arg d "$details" \
+            '{status: $s, version: $v, run_url: $u, details: $d}')"
+          answer=""
+          if [[ -n "$TOKEN" ]]; then
+            answer="$(curl -sS --retry 3 --max-time 60 -X POST https://steel-os.org/api/build-alert \
+              -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' --data "$body" || true)"
+          fi
+          echo "steel-os.org answered: ${answer:-nothing}"
+          if jq -e '.ok == true' <<< "$answer" >/dev/null 2>&1; then
+            echo "Ticket $(jq -r '.key // "none"' <<< "$answer"): $(jq -r .action <<< "$answer")" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The website couldn't take it: a failure still reaches the team.
+          if [[ "$STATUS" == failed && -n "$HOOK" ]]; then
+            msg="$(printf '❌ **Installer test failed** (Steel OS %s): not uploaded, the download page keeps the last good installer. No Jira ticket (steel-os.org/api/build-alert did not answer).\n%s\nTest run: <%s>' \
+              "$VERSION" "$(tail -n 2 <<< "$details" | tr '\n' ' ' | cut -c 1-300)" "$RUN_URL")"
+            curl -sS --retry 3 -X POST "$HOOK" -H 'Content-Type: application/json' \
+              --data "$(jq -n --arg c "$msg" '{content: $c, username: "Steel OS builds", allowed_mentions: {parse: []}}')"
+          fi
+          [[ "$STATUS" == passed ]] || exit 1
