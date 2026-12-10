@@ -6,8 +6,10 @@
 # (Anaconda WebUI) on top, branded Steel OS, built by Titanoboa.
 # The installer/ folder holds the live-session recipe.
 #
-# Runs by itself after every successful master image build, and uploads the
-# installer to downloads.steel-os.org (same address each time, so the newest
+# Runs by itself after every successful master image build. Before the upload,
+# "Installer test" (iso-install-test.yml) installs the new installer in a
+# virtual machine; only an installer that installs and starts is uploaded to
+# downloads.steel-os.org (same address each time, so the newest
 # installer replaces the previous one). Docs-only merges don't build an image,
 # so they don't build an installer either.
 # Can still be run by hand from the Actions tab: "Build disk images" > Run
@@ -31,6 +33,11 @@ on:
         required: false
         default: "preview"
         type: string
+      skip-install-test:
+        description: "Upload without the virtual machine install test (only when the test itself is broken)"
+        required: false
+        default: false
+        type: boolean
 
 env:
   IMAGE_REF: "ghcr.io/steel-and-code/steel-os:latest"
@@ -50,6 +57,10 @@ jobs:
     permissions:
       contents: read
       packages: read
+    outputs:
+      version: ${{ steps.files.outputs.version }}
+      build: ${{ steps.files.outputs.build }}
+      name: ${{ steps.files.outputs.name }}
 
     steps:
       - name: Free disk space
@@ -228,9 +239,57 @@ jobs:
           retention-days: 90
           overwrite: true
 
+      # What changed, for the publish job (it runs on another machine).
+      - name: Keep the release notes for publishing
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-notes
+          path: ${{ steps.files.outputs.notes }}
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  # Install the new installer in a virtual machine (iso-install-test.yml).
+  install-test:
+    name: Installer test
+    needs: build-iso
+    if: inputs.skip-install-test != true
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/iso-install-test.yml
+    with:
+      artifact: steel-os-installer-${{ needs.build-iso.outputs.version }}
+
+  # Upload to downloads.steel-os.org and announce, only after the installer
+  # test passed (or was skipped by hand). A failed test leaves the previous
+  # installer on the download page.
+  publish:
+    name: Publish the installer
+    needs: [build-iso, install-test]
+    if: >-
+      always() && needs.build-iso.result == 'success' &&
+      (needs.install-test.result == 'success' || (needs.install-test.result == 'skipped' && inputs.skip-install-test == true)) &&
+      (github.event_name == 'workflow_run' || inputs.upload-to-s3 == true)
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Get the tested installer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: steel-os-installer-${{ needs.build-iso.outputs.version }}
+          path: ${{ runner.temp }}/upload
+
+      - name: Get the release notes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-notes
+          path: ${{ runner.temp }}/notes
+
       - name: Upload to S3
         id: upload
-        if: github.event_name == 'workflow_run' || inputs.upload-to-s3 == true
         shell: bash
         env:
           RCLONE_CONFIG_S3_TYPE: s3
@@ -242,11 +301,11 @@ jobs:
           RCLONE_CONFIG_S3_SECRET_ACCESS_KEY: ${{ secrets.S3_SECRET_ACCESS_KEY }}
           RCLONE_CONFIG_S3_REGION: ${{ secrets.S3_REGION }}
           RCLONE_CONFIG_S3_ENDPOINT: ${{ secrets.S3_ENDPOINT }}
-          SOURCE_DIR: ${{ steps.files.outputs.dir }}
-          NAME: ${{ steps.files.outputs.name }}
-          VERSION: ${{ steps.files.outputs.version }}
-          BUILD: ${{ steps.files.outputs.build }}
-          NOTES: ${{ steps.files.outputs.notes }}
+          SOURCE_DIR: ${{ runner.temp }}/upload
+          NAME: ${{ needs.build-iso.outputs.name }}
+          VERSION: ${{ needs.build-iso.outputs.version }}
+          BUILD: ${{ needs.build-iso.outputs.build }}
+          NOTES: ${{ runner.temp }}/notes/release-notes.json
         run: |
           sudo apt-get update
           sudo apt-get install -y rclone
@@ -312,12 +371,12 @@ jobs:
         # Without it this step says so and does nothing.
         # A rebuild of the same version (newest Fedora and Bazzite updates,
         # nothing changed in Steel OS) is not announced.
-        if: (github.event_name == 'workflow_run' || inputs.upload-to-s3 == true) && success() && steps.upload.outputs.prev_version != steps.files.outputs.version
+        if: success() && steps.upload.outputs.prev_version != needs.build-iso.outputs.version
         shell: bash
         env:
           HOOK: ${{ secrets.DISCORD_ANNOUNCE_WEBHOOK }}
-          VERSION: ${{ steps.files.outputs.version }}
-          NOTES: ${{ steps.files.outputs.notes }}
+          VERSION: ${{ needs.build-iso.outputs.version }}
+          NOTES: ${{ runner.temp }}/notes/release-notes.json
         run: |
           if [[ -z "$HOOK" ]]; then
             echo "No DISCORD_ANNOUNCE_WEBHOOK secret; not announcing."

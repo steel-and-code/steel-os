@@ -288,7 +288,23 @@ mv "${WORK}/vars-key.fd" "${WORK}/vars.fd"
 VM_MEMORY=4096
 log "Starting the installed system"
 vm_start serial-installed.log
-vm_wait_ssh 03-installed-no-answer serial-installed.log
+# The first start sets this PC's hardware settings and restarts once by
+# itself (bazzite-hardware-setup), as on a real PC. Check only once a start
+# has finished and the system stayed up.
+settled=0
+for attempt in 1 2 3 4; do
+    vm_wait_ssh 03-installed-no-answer serial-installed.log
+    boot1="$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)"
+    vm 'timeout 600 systemctl is-system-running --wait' >/dev/null 2>&1 || true
+    sleep 60
+    boot2="$(vm 'cat /proc/sys/kernel/random/boot_id' 2>/dev/null || true)"
+    if [[ -n "${boot1}" && "${boot1}" == "${boot2}" ]]; then
+        settled=1
+        break
+    fi
+    echo "The installed system restarted by itself (start ${attempt}); waiting for it again"
+done
+(( settled )) || fail "The installed system kept restarting by itself"
 
 # 5. Checks
 if vm 'grep -q "rd.live.image" /proc/cmdline'; then
