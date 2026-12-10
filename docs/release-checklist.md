@@ -26,7 +26,16 @@ a virtual machine. Nothing is built on a contributor's own PC.
 
 ## 3. Test it in a virtual machine
 
-Use a fresh virtual machine: UEFI firmware, 8 GB of memory, 64 GB disk.
+Every installer build already installs itself once in a virtual machine
+(**Installer test**, part of **Build disk images**): it starts the installer
+with Secure Boot on, installs to an empty disk, starts the installed system and
+checks it. An installer that fails is never uploaded to the download page. Its
+screenshots and installer logs are in the run's **installer-test-results**
+artifact. To test an older installer again, run **Installer test** from the
+Actions tab with that build's run number.
+
+The checks below are the ones a person has to look at. Use a fresh virtual
+machine: UEFI firmware, 8 GB of memory, 64 GB disk.
 
 - [ ] The ISO boots to the Steel OS live desktop. Nothing says Bazzite or Fedora.
 - [ ] The installer runs in Steel OS colors, with **Use entire disk** selected.

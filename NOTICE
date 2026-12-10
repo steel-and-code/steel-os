@@ -34,6 +34,12 @@ at the top saying so.
   https://github.com/ublue-os/titanoboa
   Used by .github/workflows/build-disk.yml to build the installer ISO.
 
+* Cosmic Blue
+  https://github.com/cosmic-blue-os/cosmic-blue
+  tests/iso-install-test.sh (the virtual machine install test of each
+  installer), adapted from its tests/vm-iso-install-test.sh and
+  tests/vm-lib.sh.
+
 -------------------------------------------------------------------------
 What the Steel OS image contains
 -------------------------------------------------------------------------
