@@ -63,6 +63,9 @@ jobs:
         if: steps.build.outputs.skip != 'true'
         shell: bash
         run: |
+          # The runner's Microsoft package source isn't needed here and once failed
+          # with 403 Forbidden, which stopped the whole job.
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update -qq && sudo apt-get install -y -qq clamav >/dev/null
           printf 'harmless' > sample.txt
           clamscan --no-summary -d out/steel-shield-extra.hsb sample.txt

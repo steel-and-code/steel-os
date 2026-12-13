@@ -307,6 +307,9 @@ jobs:
           BUILD: ${{ needs.build-iso.outputs.build }}
           NOTES: ${{ runner.temp }}/notes/release-notes.json
         run: |
+          # The runner's Microsoft package source isn't needed here and once failed
+          # with 403 Forbidden, which stopped the whole job.
+          sudo rm -f /etc/apt/sources.list.d/microsoft*
           sudo apt-get update
           sudo apt-get install -y rclone
           # Two builds at most (T): the newest and the one before. Each
