@@ -6,12 +6,54 @@
 #
 # The timer wakes this daily, so a PC that is only on one day a week still
 # counts. The stamps here stop it sending twice, and a failed send tries again.
-# To turn it off: sudo systemctl disable --now steel-os-checkin.timer
+#
+#   steel-os-checkin          send the check-in if one is due (the timer)
+#   steel-os-checkin on       turn the check-in on (needs admin: pkexec)
+#   steel-os-checkin off      turn it off
+#   steel-os-checkin status   prints "enable" or "disable" for the Portal
+#
+# On and off are the Portal's switch (Welcome, "Weekly check-in"). Off is the
+# file /etc/steel-os/no-checkin, which the service also checks, so it stays
+# off across updates. The older way, sudo systemctl disable --now
+# steel-os-checkin.timer, still works and shows as off too.
 
 set -uo pipefail
 
 PING_URL="https://downloads.steel-os.org/ping"
 STATE="${STATE_DIRECTORY:-/var/lib/steel-os-checkin}"
+OFF_FILE="/etc/steel-os/no-checkin"
+TIMER="steel-os-checkin.timer"
+
+case "${1:-send}" in
+    status)
+        if [[ -e "$OFF_FILE" ]] || ! systemctl is-enabled --quiet "$TIMER" 2>/dev/null; then
+            echo disable
+        else
+            echo enable
+        fi
+        exit 0
+        ;;
+    on)
+        rm -f "$OFF_FILE"
+        systemctl enable --now "$TIMER" >/dev/null 2>&1 \
+            || { echo "The weekly check-in could not be turned on."; exit 1; }
+        echo "The weekly check-in is on. Thank you for being counted."
+        exit 0
+        ;;
+    off)
+        mkdir -p "${OFF_FILE%/*}" && touch "$OFF_FILE" \
+            || { echo "The weekly check-in could not be turned off."; exit 1; }
+        echo "The weekly check-in is off. Your PC won't send it again, and updates keep working."
+        exit 0
+        ;;
+    send) ;;
+    *)
+        echo "usage: steel-os-checkin [on|off|status]" >&2
+        exit 2
+        ;;
+esac
+
+[[ -e "$OFF_FILE" ]] && exit 0
 
 ping_count() { # ping_count pc-new|pc-active
     curl --proto '=https' -fsS -m 20 -o /dev/null -H "Cache-Control: no-cache" "$PING_URL/$1?t=$(date +%s)"

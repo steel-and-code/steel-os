@@ -125,6 +125,16 @@ welcome = screen("Welcome", "Get started with Steel OS", [
                ("disable", "Off: I'll restart myself",
                 'mkdir -p "$HOME/.config/steel-os" && touch "$HOME/.config/steel-os/no-night-restart" && echo "Automatic restarts are off."' + PAUSE),
            ]),
+    action("weekly-checkin", "Weekly check-in (count my PC)",
+           "Once a week your PC fetches a tiny file from steel-os.org, so we can count how many PCs use Steel OS. "
+           "It sends no name, no account, no ID and nothing about your computer. Asks for your password.",
+           status_script="/usr/libexec/steel-os-checkin status",
+           options=[
+               ("enable", "On: count my PC",
+                "pkexec /usr/libexec/steel-os-checkin on" + PAUSE),
+               ("disable", "Off: don't send the check-in",
+                "pkexec /usr/libexec/steel-os-checkin off" + PAUSE),
+           ]),
     action("setup-again", "Run Steel OS Setup again",
            "The first-login welcome steps: updates, choosing apps and printers.",
            script="nohup setsid /usr/libexec/steel-os-setup --again >/dev/null 2>&1"),

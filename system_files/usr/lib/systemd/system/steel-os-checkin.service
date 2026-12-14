@@ -5,6 +5,8 @@ Description=Steel OS anonymous weekly check-in
 Wants=network-online.target
 After=network-online.target
 ConditionKernelCommandLine=!rd.live.image
+# Turned off in the Portal (steel-os-checkin off).
+ConditionPathExists=!/etc/steel-os/no-checkin
 
 [Service]
 Type=oneshot
